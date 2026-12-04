@@ -7,8 +7,8 @@ La funzione costruisce:
 - Tube: mesh volumetrica tetraedrica e modello FEM;
 - BoxROI + FixedProjectiveConstraint per bloccare Z = 0 ... 40 mm;
 - Visu: STL visuale collegato al FEM da BarycentricMapping;
-- TendonGuides + Cable: guide nella parete anulare + MechanicalObject e
-  CableConstraint alla quota nominale y_t = +0.60 mm nel lume;
+- Cable: MechanicalObject e CableConstraint alla quota nominale
+  y_t = +0.60 mm nel lume, mappati sul FEM tetraedrico;
 - tip: riferimento che legge il centro della sezione distale dal MechanicalObject
   del TUBO, non dal cavo.
 
@@ -312,7 +312,8 @@ def build_robot(rootNode: Any,
     tube.addObject(
         "TetrahedronSetTopologyContainer",
         name="tetraTopology",
-        src="@loader",
+        position="@loader.position",
+        tetras="@loader.tetras",
         checkTopology=True,
     )
     tube.addObject(
@@ -396,12 +397,19 @@ def build_robot(rootNode: Any,
 
     # 6. Nodo Cable e CableConstraint in displacement.
     # Modalità supportate per tendon.mapping_mode:
-    # - "lumen_guides" (default): mantiene y_t = +0.60 mm nel lume e trasferisce
-    #   trazione e reazioni tramite guide trasversali ancorate a r_m = (ri+ro)/2.
+    # - "lumen_direct" (default): mantiene y_t = +0.60 mm nel lume e mappa
+    #   direttamente i punti sul FEM tetraedrico (estrapolazione nel lume).
+    #   "lumen_guides" resta accettato come alias per configurazioni precedenti.
     # - "barycentric_wall": diagnostica con cavo spostato nella parete [ri, ro].
     # - "deferred" / "none": cavo non accoppiato meccanicamente al tubo.
     cable_cfg = _section(config, "tendon")
-    mapping_mode = str(cable_cfg.get("mapping_mode", "lumen_guides")).lower()
+    sea_cfg = _section(config, "sea")
+    max_tendon_force = _number(sea_cfg, "max_tendon_force_n", 10.0)
+    if max_tendon_force <= 0.0:
+        raise ValueError("La forza massima del tendine deve essere positiva.")
+    mapping_mode = str(cable_cfg.get("mapping_mode", "lumen_direct")).lower()
+    if mapping_mode == "lumen_guides":
+        mapping_mode = "lumen_direct"
     routing_step = _number(cable_cfg, "routing_step_mm", 10.0)
     if routing_step <= 0.0:
         raise ValueError("tendon.routing_step_mm deve essere positivo.")
@@ -424,7 +432,7 @@ def build_robot(rootNode: Any,
             "rispetta l'offset nominale y_t=0.60 mm nel lume.",
             RuntimeWarning,
         )
-    elif mapping_mode in ("lumen_guides", "deferred", "none"):
+    elif mapping_mode in ("lumen_direct", "deferred", "none"):
         routing_y = tendon_y
         if abs(routing_y) >= ro:
             raise ValueError(
@@ -433,62 +441,20 @@ def build_robot(rootNode: Any,
             )
     else:
         raise ValueError(
-            "tendon.mapping_mode ammesso: 'lumen_guides', 'barycentric_wall' "
+            "tendon.mapping_mode ammesso: 'lumen_direct', 'barycentric_wall' "
             "oppure 'deferred'."
         )
 
-    # Indici ordinati dalla punta distale (Z=100 mm) verso la base (Z=10 mm);
-    # pullPoint è il riferimento prossimale fisso a Z=0 mm.
+    # SOFA collega pullPoint al PRIMO indice: ordina i punti dalla base
+    # (Z=routing_step) alla punta (Z=L), con pullPoint fisso a Z=0 mm.
     route_z = []
-    z = length
-    while z > 0.0 + 1e-9:
+    z = routing_step
+    while z < length - 1e-9:
         route_z.append(round(z, 8))
-        z -= routing_step
-    if not route_z:
-        raise ValueError("Percorso del tendine vuoto.")
+        z += routing_step
+    route_z.append(length)
 
     routing_points = [[0.0, routing_y, z_value] for z_value in route_z]
-
-    cable_mapping = None
-    if mapping_mode == "lumen_guides":
-        # Raggio medio della parete anulare (strettamente dentro i tetraedri).
-        mid_wall_r = 0.5 * (ri + ro)
-        if abs(routing_y) >= mid_wall_r:
-            raise ValueError(
-                f"|tendon_offset_y_mm|={abs(routing_y):.3f} mm deve essere "
-                f"inferiore al raggio medio della parete ({mid_wall_r:.3f} mm)."
-            )
-
-        guide_points = []
-        guide_edges = []
-        for idx, z_value in enumerate(route_z):
-            # Piccolo margine interno rispetto ai piani estremi Z=0 e Z=L per
-            # garantire appartenenza stretta ai tetraedri in BarycentricMapping.
-            z_safe = min(max(z_value, 1e-4), length - 1e-4)
-            guide_points.append([0.0, -mid_wall_r, z_safe])
-            guide_points.append([0.0, +mid_wall_r, z_safe])
-            guide_edges.append([2 * idx, 2 * idx + 1])
-
-        guides = tube.addChild("TendonGuides")
-        guides.addObject(
-            "EdgeSetTopologyContainer",
-            name="guideTopology",
-            edges=guide_edges,
-        )
-        guides.addObject(
-            "MechanicalObject",
-            name="guideDofs",
-            template="Vec3",
-            position=guide_points,
-        )
-        guides.addObject(
-            "BarycentricMapping",
-            name="guideMapping",
-            input="@../dofs",
-            output="@guideDofs",
-            mapForces=True,
-            mapMasses=False,
-        )
 
     cable = tube.addChild("Cable")
     cable.addObject(
@@ -510,20 +476,13 @@ def build_robot(rootNode: Any,
         valueType="displacement",
         value=[0.0],
         minForce=0.0,
+        maxForce=max_tendon_force,
         drawPullPoint=True,
         drawPoints=True,
     )
 
-    if mapping_mode == "lumen_guides":
-        cable_mapping = cable.addObject(
-            "BarycentricMapping",
-            name="cableMapping",
-            input="@../TendonGuides/guideDofs",
-            output="@dofs",
-            mapForces=True,
-            mapMasses=False,
-        )
-    elif mapping_mode == "barycentric_wall":
+    cable_mapping = None
+    if mapping_mode in ("lumen_direct", "barycentric_wall"):
         cable_mapping = cable.addObject(
             "BarycentricMapping",
             name="cableMapping",
@@ -561,7 +520,7 @@ def build_robot(rootNode: Any,
     )
     print(
         f"[Anna/scene_builder] CableConstraint: valueType='displacement', "
-        f"y_t={routing_y:.3f} mm, {len(routing_points)} punti (distale -> prossimale)."
+        f"y_t={routing_y:.3f} mm, {len(routing_points)} punti (prossimale -> distale)."
     )
     print(
         f"[Anna/scene_builder] Cable mapping ({mapping_mode}): "
@@ -599,15 +558,11 @@ def validate_robot_after_init(tube: Any, tip: FEMTipReference) -> dict[str, Any]
     loader = getattr(tube, "loader", None)
     topology = getattr(tube, "tetraTopology", None)
     roi = getattr(tube, "rigidShaftROI", None)
-    guides = getattr(tube, "TendonGuides", None)
     cable = getattr(tube, "Cable", None)
 
     fem_state = _component_state(fem) if fem is not None else "mancante"
     loader_state = _component_state(loader) if loader is not None else "mancante"
-    guide_map_state = (
-        _component_state(getattr(guides, "guideMapping", None))
-        if guides is not None else "non presente"
-    )
+    guide_map_state = "non presente (mapping diretto del cavo)"
     cable_map_state = (
         _component_state(getattr(cable, "cableMapping", None))
         if cable is not None else "non presente"
