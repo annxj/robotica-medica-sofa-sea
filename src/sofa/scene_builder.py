@@ -59,20 +59,21 @@ def _read_project_config(config_path: Path) -> dict[str, Any]:
 
 def _resolve_mesh_dir(path: str | Path) -> Path:
     """
-    Accetta sia:
-    - il percorso diretto della cartella meshes;
-    - la root del repository, se contiene una sottocartella meshes.
+    Cerca la mesh fine e accetta:
+    - il percorso diretto della cartella meshes/fine;
+    - il percorso della cartella meshes;
+    - la root del repository, se contiene la sottocartella meshes/fine.
     """
     root = Path(path).expanduser().resolve()
-    candidates = [root, root / "meshes"]
+    candidates = [root / "meshes" / "fine", root / "fine", root]
     for candidate in candidates:
-        if ((candidate / "tube_volumetric.vtk").is_file()
-                and (candidate / "tube_surface.stl").is_file()):
+        if ((candidate / "tube_volumetric_fine.vtk").is_file()
+                and (candidate / "tube_surface_fine.stl").is_file()):
             return candidate
     expected = "\n".join(f"  - {p}" for p in candidates)
     raise FileNotFoundError(
         "Non trovo entrambe le mesh richieste da Anna.\n"
-        "Annalisa deve consegnare tube_volumetric.vtk e tube_surface.stl.\n"
+        "Annalisa deve consegnare tube_volumetric_fine.vtk e tube_surface_fine.stl.\n"
         f"Cartelle controllate:\n{expected}"
     )
 
@@ -305,7 +306,7 @@ def build_robot(rootNode: Any,
     tube.addObject(
         "MeshVTKLoader",
         name="loader",
-        filename=str(mesh_dir / "tube_volumetric.vtk"),
+        filename=str(mesh_dir / "tube_volumetric_fine.vtk"),
         scale3d=[1.0, 1.0, 1.0],
         printLog=True,
     )
@@ -379,7 +380,7 @@ def build_robot(rootNode: Any,
     visu.addObject(
         "MeshSTLLoader",
         name="surfaceLoader",
-        filename=str(mesh_dir / "tube_surface.stl"),
+        filename=str(mesh_dir / "tube_surface_fine.stl"),
         printLog=True,
     )
     visual_model = visu.addObject(
@@ -501,8 +502,8 @@ def build_robot(rootNode: Any,
 
     # Log iniziale: conteggio ROI e stato componenti saranno letti dopo init.
     print("[Anna/scene_builder] Struttura Tube creata.")
-    print(f"[Anna/scene_builder] Volume mesh: {mesh_dir / 'tube_volumetric.vtk'}")
-    print(f"[Anna/scene_builder] Surface mesh: {mesh_dir / 'tube_surface.stl'}")
+    print(f"[Anna/scene_builder] Volume mesh: {mesh_dir / 'tube_volumetric_fine.vtk'}")
+    print(f"[Anna/scene_builder] Surface mesh: {mesh_dir / 'tube_surface_fine.stl'}")
     print(
         f"[Anna/scene_builder] D={values['outer_diameter_mm']:.3f} mm, "
         f"ID={values['inner_diameter_mm']:.3f} mm, "
@@ -600,7 +601,7 @@ def validate_robot_after_init(tube: Any, tip: FEMTipReference) -> dict[str, Any]
     if n_tetra <= 0:
         raise RuntimeError(
             "La mesh caricata non contiene tetraedri: controllare "
-            "tube_volumetric.vtk e l'export di Annalisa."
+            "tube_volumetric_fine.vtk e l'export di Annalisa."
         )
     if n_fixed <= 0:
         raise RuntimeError(

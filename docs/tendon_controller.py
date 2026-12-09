@@ -1,6 +1,6 @@
 
 import Sofa
-
+from Sofa.constants import Key
 
 class TendonController(Sofa.Core.Controller):
     """
@@ -54,17 +54,18 @@ class TendonController(Sofa.Core.Controller):
     def onKeypressedEvent(self, event):
         """Gestisce i comandi manuali da tastiera."""
 
-        key = str(event["key"]).upper()
+        raw_key = event["key"]
+        key = str(raw_key).upper()
 
-        # AUMENTA lo spostamento
-        if key in ("W", "UP", "ARROWUP"):
+        # AUMENTA lo spostamento: W oppure freccia SU
+        if key in ("W", "UP", "ARROWUP") or raw_key == Key.uparrow:
 
             self.u += self.step
             self._pending_update = True
             self._status_pending = True
 
-        # DIMINUISCE lo spostamento
-        elif key in ("S", "DOWN", "ARROWDOWN"):
+        # DIMINUISCE lo spostamento: S oppure freccia GIU
+        elif key in ("S", "DOWN", "ARROWDOWN") or raw_key == Key.downarrow:
 
             self.u = max(0.0, self.u - self.step)
             self._pending_update = True
