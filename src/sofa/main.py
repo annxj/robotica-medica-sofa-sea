@@ -1,7 +1,7 @@
 """SOFA scene entry point for Phase 1 integration (Josh).
 
 Anna's ``build_robot`` returns (tube, cable, tip). Annapia's Phase 1 controller
-currently lives in ``docs/tendon_controller.py`` and accepts cable, tip, and
+currently lives in ``control/tendon_controller.py`` and accepts cable, tip, and
 step_mm. The full scene still needs Anna's SOFA validation.
 """
 
@@ -94,7 +94,7 @@ def createScene(rootNode):
         "project_scene_builder", REPO_ROOT / "src" / "sofa" / "scene_builder.py"
     )
     controller_module = _load_module(
-        "project_tendon_controller", REPO_ROOT / "docs" / "tendon_controller.py"
+        "project_tendon_controller", REPO_ROOT / "src" / "control" / "tendon_controller.py"
     )
     tube, cable, tip = builder.build_robot(rootNode, REPO_ROOT, config)
     manual_controller = controller_module.TendonController(
