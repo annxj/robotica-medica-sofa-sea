@@ -24,6 +24,7 @@
     "spring_hysteresis_n": 0.45,
     "material_hysteresis_n": 0.40,
     "motor_step_mm": 0.35,
+    "phase1_max_cable_rate_mm_s": 3.0,
     "max_tendon_force_n": 10.0
   },
   "environment": {
